@@ -1,0 +1,344 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+openapi: "3.0.3"
+info:
+  title: ve-exchange-api
+  version: "1.0.0"
+
+paths:
+  /health:
+    get:
+      operationId: GetHealth
+      responses:
+        '200':
+          description: "API healthy: every rate is fresh."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: "API unhealthy: one or more rates are stale."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /rates:
+    get:
+      operationId: GetRates
+      responses:
+        '200':
+          description: "Current rates for all the currencies (USD, EUR & USDT)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AllRates'
+        '503':
+          description: "PostgreSQL is unavailable or not configured."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /rates/{currency}:
+    get:
+      operationId: GetRatesCurrency
+      parameters:
+        - name: currency
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Currency'
+      responses:
+        '200':
+          description: "Current rate for the requested currency"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RateEntry'
+        '404':
+          description: "Unknown currency"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: "PostgreSQL is unavailable or not configured."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /rates/{currency}/history:
+    get:
+      operationId: GetRatesCurrencyHistory
+      parameters:
+        - name: currency
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Currency'
+        - name: fromDate
+          in: query
+          required: true
+          description: "Start date (inclusive) in YYYY-MM-DD format"
+          schema:
+            type: string
+        - name: toDate
+          in: query
+          required: true
+          description: "End date (inclusive) in YYYY-MM-DD format"
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "Historical rates for the requested currency and date range"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RateHistory'
+        '400':
+          description: "Invalid date format"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: "Unknown currency"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: "Database not configured"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /rates/usdt/quote:
+    get:
+      operationId: GetRatesUsdtQuote
+      summary: "Get executable Binance P2P USDT/VES quote for a specific amount"
+      parameters:
+        - name: amount
+          in: query
+          required: true
+          description: "Positive transaction amount in the specified currency (between 0.01 and 1,000,000,000)"
+          schema:
+            type: number
+            format: double
+            minimum: 0.01
+            maximum: 1000000000
+        - name: currency
+          in: query
+          required: true
+          description: "Currency of the requested amount (ves or usdt)"
+          schema:
+            $ref: '#/components/schemas/QuoteCurrency'
+        - name: payType
+          in: query
+          required: false
+          description: "Optional Binance P2P payment method identifier (e.g. PagoMovil, Banesco, Mercantil, BancoDeVenezuela, Provincial, Bancamiga, BankTransfer)"
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 40
+            pattern: '^[A-Za-z0-9_-]{1,40}$'
+            example: Banesco
+      responses:
+        '200':
+          description: "Executable Binance P2P quote for the requested amount"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsdtQuote'
+        '400':
+          description: "Invalid query parameters"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: "No matching Binance P2P ads found for the given criteria"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: "Rate limit exceeded; check Retry-After header"
+          headers:
+            Retry-After:
+              description: "Seconds to wait before retrying"
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: "Failed to fetch live quote from Binance P2P"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: "Quote service or reference rate unavailable"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  schemas:
+    Currency:
+      type: string
+      enum:
+        - usd_bcv
+        - eur_bcv
+        - usdt
+        - usdt_venta
+        - usdt_compra
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+          example: ok
+        stale:
+          type: array
+          description: "List of currencies whose data exceeded the staleness threshold."
+          items:
+            $ref: '#/components/schemas/Currency'
+    RateEntry:
+      type: object
+      required: [value, last_updated, data_age_seconds, is_stale]
+      properties:
+        value:
+          type: number
+          format: double
+          example: 570.11
+        last_updated:
+          type: string
+          format: date-time
+          nullable: true
+        data_age_seconds:
+          type: integer
+        is_stale:
+          type: boolean
+    AllRates:
+      type: object
+      required: [usd_bcv, eur_bcv, usdt, usdt_venta, usdt_compra]
+      properties:
+        usd_bcv:
+          $ref: '#/components/schemas/RateEntry'
+        eur_bcv:
+          $ref: '#/components/schemas/RateEntry'
+        usdt:
+          $ref: '#/components/schemas/RateEntry'
+        usdt_venta:
+          $ref: '#/components/schemas/RateEntry'
+        usdt_compra:
+          $ref: '#/components/schemas/RateEntry'
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    HistoryEntry:
+      type: object
+      required: [value, recorded_at, is_average]
+      properties:
+        value:
+          type: number
+          format: double
+          example: 480.50
+        recorded_at:
+          type: string
+          format: date-time
+        is_average:
+          type: boolean
+          description: "true when this entry is a daily consolidated average; false for a raw observation."
+          example: false
+    RateHistory:
+      type: object
+      required: [currency, entries]
+      properties:
+        currency:
+          $ref: '#/components/schemas/Currency'
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryEntry'
+    QuoteCurrency:
+      type: string
+      enum:
+        - ves
+        - usdt
+      x-enum-varnames:
+        - QuoteCurrencyVes
+        - QuoteCurrencyUsdt
+    QuoteSide:
+      type: object
+      required: [best, average, median, sample_size]
+      properties:
+        best:
+          type: number
+          format: double
+          example: 1092.25
+        average:
+          type: number
+          format: double
+          example: 1093.21
+        median:
+          type: number
+          format: double
+          example: 1093.00
+        sample_size:
+          type: integer
+          example: 10
+    QuoteAverage:
+      type: object
+      required: [best, average, median, spread]
+      properties:
+        best:
+          type: number
+          format: double
+          example: 1089.89
+        average:
+          type: number
+          format: double
+          example: 1090.36
+        median:
+          type: number
+          format: double
+          example: 1090.26
+        spread:
+          type: number
+          format: double
+          example: 5.70
+    UsdtQuote:
+      type: object
+      required: [amount, currency, cached, fetched_at, buy, sell, average]
+      properties:
+        amount:
+          type: number
+          format: double
+          example: 100
+        currency:
+          $ref: '#/components/schemas/QuoteCurrency'
+        pay_type:
+          type: string
+          nullable: true
+          example: Banesco
+        cached:
+          type: boolean
+          example: false
+        fetched_at:
+          type: string
+          format: date-time
+        buy:
+          $ref: '#/components/schemas/QuoteSide'
+        sell:
+          $ref: '#/components/schemas/QuoteSide'
+        average:
+          $ref: '#/components/schemas/QuoteAverage'
